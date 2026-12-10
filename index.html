@@ -1,1 +1,247 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hangglider WebXR</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: #111; font-family: sans-serif; }
+    #hud {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 10;
+      background: rgba(15, 23, 42, 0.75);
+      color: #f8fafc;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    #hud button {
+      margin-top: 6px;
+      margin-right: 6px;
+      padding: 4px 10px;
+      cursor: pointer;
+    }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://esm.sh/three@0.170.0",
+      "three/addons/": "https://esm.sh/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <div id="trackInfo">Musik: ./music/track1.mp3 (stoppet)</div>
+    <button id="toggleMusic">Play / Pause</button>
+    <button id="nextTrack">Næste track</button>
+    <div>PC: Træk mus = kig | WASD / Pile = flyv | N = næste track</div>
+  </div>
 
+  <script type="module">
+    import * as THREE from 'three';
+    import { VRButton } from 'three/addons/webxr/VRButton.js';
+    import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+
+    // --- Musikafspiller (track1..6 i ./music/) ---
+    const tracks = [
+      './music/track1.mp3',
+      './music/track2.mp3',
+      './music/track3.mp3',
+      './music/track4.mp3',
+      './music/track5.mp3',
+      './music/track6.mp3'
+    ];
+    let trackIndex = 0;
+    const audio = new Audio(tracks[trackIndex]);
+    audio.volume = 0.45;
+
+    const trackInfo = document.getElementById('trackInfo');
+    const toggleBtn = document.getElementById('toggleMusic');
+    const nextBtn = document.getElementById('nextTrack');
+
+    function updateTrackLabel() {
+      const status = audio.paused ? 'pause' : 'afspiller';
+      trackInfo.textContent = `Musik: ${tracks[trackIndex]} (${status})`;
+    }
+
+    function loadAndPlay(idx) {
+      trackIndex = (idx + tracks.length) % tracks.length;
+      audio.src = tracks[trackIndex];
+      audio.play().catch(() => {}).finally(updateTrackLabel);
+    }
+
+    toggleBtn.addEventListener('click', () => {
+      if (audio.paused) {
+        audio.play().catch(() => {}).finally(updateTrackLabel);
+      } else {
+        audio.pause();
+        updateTrackLabel();
+      }
+    });
+
+    nextBtn.addEventListener('click', () => loadAndPlay(trackIndex + 1));
+    audio.addEventListener('ended', () => loadAndPlay(trackIndex + 1));
+
+    // --- Scene, kamera og WebXR ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87ceeb);
+    scene.fog = new THREE.FogExp2(0x87ceeb, 0.0035);
+
+    // Spillerens rig (flytter sig gennem verden)
+    const playerRig = new THREE.Group();
+    playerRig.position.set(0, 60, 0);
+    scene.add(playerRig);
+
+    const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 1500);
+    // Hovedets højde i forhold til hangglider-riggen
+    camera.position.set(0, 1.5, 0);
+    playerRig.add(camera);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.xr.enabled = true;
+    document.body.appendChild(renderer.domElement);
+    document.body.appendChild(VRButton.createButton(renderer));
+
+    // --- Simpel hangglider-vinge over hovedet + A-ramme foran ---
+    const gliderGroup = new THREE.Group();
+    playerRig.add(gliderGroup);
+
+    const wingMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      side: THREE.DoubleSide,
+      roughness: 0.7
+    });
+    const wingGeo = new THREE.BoxGeometry(7.5, 0.08, 2.2);
+    const wing = new THREE.Mesh(wingGeo, wingMat);
+    wing.position.set(0, 2.6, -0.3);
+    gliderGroup.add(wing);
+
+    const barMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.5, roughness: 0.4 });
+    const barGeo = new THREE.CylinderGeometry(0.03, 0.03, 1.6, 10);
+    const leftBar = new THREE.Mesh(barGeo, barMat);
+    leftBar.position.set(-0.45, 1.0, -0.9);
+    leftBar.rotation.z = 0.15;
+    gliderGroup.add(leftBar);
+
+    const rightBar = new THREE.Mesh(barGeo, barMat);
+    rightBar.position.set(0.45, 1.0, -0.9);
+    rightBar.rotation.z = -0.15;
+    gliderGroup.add(rightBar);
+
+    // --- Lys og reference-gitter ---
+    const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.6);
+    sunLight.position.set(40, 80, 30);
+    scene.add(sunLight);
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.7));
+
+    const grid = new THREE.GridHelper(600, 60, 0x1e3a8a, 0x94a3b8);
+    grid.position.y = 0;
+    scene.add(grid);
+
+    // --- Højre controller (index 0) ---
+    const controller = renderer.xr.getController(0);
+    playerRig.add(controller);
+
+    const controllerModelFactory = new XRControllerModelFactory();
+    const grip = renderer.xr.getControllerGrip(0);
+    grip.add(controllerModelFactory.createControllerModel(grip));
+    playerRig.add(grip);
+
+    // --- Desktop mus- og tastatur-fallback ---
+    const keys = {};
+    window.addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+      if (e.code === 'KeyN') loadAndPlay(trackIndex + 1);
+    });
+    window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+    let isDragging = false;
+    let prevX = 0, prevY = 0;
+    let lookYaw = 0, lookPitch = 0;
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      isDragging = true;
+      prevX = e.clientX;
+      prevY = e.clientY;
+    });
+    window.addEventListener('pointerup', () => { isDragging = false; });
+    window.addEventListener('pointermove', (e) => {
+      if (!isDragging || renderer.xr.isPresenting) return;
+      const dx = e.clientX - prevX;
+      const dy = e.clientY - prevY;
+      prevX = e.clientX;
+      prevY = e.clientY;
+      lookYaw -= dx * 0.004;
+      lookPitch = Math.max(-1.2, Math.min(1.2, lookPitch - dy * 0.004));
+      camera.rotation.order = 'YXZ';
+      camera.rotation.y = lookYaw;
+      camera.rotation.x = lookPitch;
+    });
+
+    // --- Flyvefysik (blød FPV-inspireret styring + let tyngdekraft) ---
+    let yaw = 0;
+    let pitch = 0;
+    let roll = 0;
+    const speed = 18;
+    const gravity = 1.4;
+    const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+    const clock = new THREE.Clock();
+
+    renderer.setAnimationLoop(() => {
+      const dt = Math.min(clock.getDelta(), 0.05);
+
+      let inputRoll = 0;
+      let inputPitch = 0;
+
+      if (renderer.xr.isPresenting) {
+        // 3DoF-hældning fra højre controller
+        euler.setFromQuaternion(controller.quaternion, 'YXZ');
+        inputRoll = THREE.MathUtils.clamp(-euler.z, -1, 1);
+        inputPitch = THREE.MathUtils.clamp(euler.x, -1, 1);
+      } else {
+        if (keys['ArrowLeft'] || keys['KeyA']) inputRoll += 0.7;
+        if (keys['ArrowRight'] || keys['KeyD']) inputRoll -= 0.7;
+        if (keys['ArrowUp'] || keys['KeyW']) inputPitch += 0.7;
+        if (keys['ArrowDown'] || keys['KeyS']) inputPitch -= 0.7;
+      }
+
+      // Blød udjævning af vinge-orientering
+      roll = THREE.MathUtils.lerp(roll, inputRoll * 0.65, dt * 4);
+      pitch = THREE.MathUtils.lerp(pitch, inputPitch * 0.45, dt * 4);
+      yaw += roll * dt * 1.4;
+
+      gliderGroup.rotation.order = 'YXZ';
+      gliderGroup.rotation.y = yaw;
+      gliderGroup.rotation.x = pitch;
+      gliderGroup.rotation.z = roll;
+
+      // Fremadgående retning + højdeændring fra pitch og let tyngdekraft
+      const forward = new THREE.Vector3(
+        -Math.sin(yaw) * Math.cos(pitch),
+        Math.sin(pitch) - (gravity / speed) * 0.35,
+        -Math.cos(yaw) * Math.cos(pitch)
+      ).normalize();
+
+      playerRig.position.addScaledVector(forward, speed * dt);
+      if (playerRig.position.y < 5) {
+        playerRig.position.y = 60; // simpel genstart i luften i denne test
+      }
+
+      renderer.render(scene, camera);
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
